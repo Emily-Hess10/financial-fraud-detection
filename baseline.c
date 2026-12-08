@@ -2,8 +2,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <windows.h>
+#include <errno.h>
+#include <limits.h>
 
-// Each transaction is stored in a linked list node
+// Each transaction is stored in a linked list node.
+// Each node requires its own allocation and next pointer.
 struct Transaction {
     int transactionID;
     int customerID;
@@ -12,17 +15,39 @@ struct Transaction {
     struct Transaction *next;
 };
 
+// Free all nodes in the linked list
+void freeTransactions(struct Transaction *head) {
+    while (head != NULL) {
+        struct Transaction *temp = head;
+        head = head->next;
+        free(temp);
+    }
+}
+
 int main(int argc, char *argv[]) {
     int numberOfTransactions = 1000;
 
-    // Allow the user to choose the dataset size
-    if (argc > 1) {
-        numberOfTransactions = atoi(argv[1]);
+    // Validate the number of command-line arguments
+    if (argc > 2) {
+        printf("Usage: %s [number of transactions]\n", argv[0]);
+        return 1;
     }
 
-    if (numberOfTransactions <= 0) {
-        printf("Please enter a positive number.\n");
-        return 1;
+    // Validate the dataset size
+    if (argc > 1) {
+        char *endptr;
+        errno = 0;
+
+        long value = strtol(argv[1], &endptr, 10);
+
+        if (errno == ERANGE || endptr == argv[1] ||
+            *endptr != '\0' || value <= 0 ||
+            value > INT_MAX) {
+            printf("Please enter a valid positive number.\n");
+            return 1;
+        }
+
+        numberOfTransactions = (int)value;
     }
 
     struct Transaction *head = NULL;
@@ -31,26 +56,27 @@ int main(int argc, char *argv[]) {
 
     // Set up the high-resolution timer
     LARGE_INTEGER frequency, start, end;
-    QueryPerformanceFrequency(&frequency);
+
+    if (!QueryPerformanceFrequency(&frequency) ||
+        frequency.QuadPart <= 0) {
+        printf("High-resolution timer is unavailable.\n");
+        return 1;
+    }
 
     // Start timing
-    QueryPerformanceCounter(&start);
+    if (!QueryPerformanceCounter(&start)) {
+        printf("Timer failed to start.\n");
+        return 1;
+    }
 
-    // Generate transactions using a linked list
+    // Generate transactions using individual memory allocations
     for (int i = 0; i < numberOfTransactions; i++) {
         struct Transaction *newTransaction =
             malloc(sizeof(struct Transaction));
 
         if (newTransaction == NULL) {
             printf("Memory allocation failed.\n");
-
-            // Free previously allocated transactions
-            while (head != NULL) {
-                struct Transaction *temp = head;
-                head = head->next;
-                free(temp);
-            }
-
+            freeTransactions(head);
             return 1;
         }
 
@@ -70,7 +96,8 @@ int main(int argc, char *argv[]) {
         tail = newTransaction;
     }
 
-    // Check each transaction for suspicious activity
+    // Traverse the linked list using pointers.
+    // Nodes are not guaranteed to be contiguous in memory.
     struct Transaction *current = head;
 
     while (current != NULL) {
@@ -83,7 +110,11 @@ int main(int argc, char *argv[]) {
     }
 
     // Stop timing
-    QueryPerformanceCounter(&end);
+    if (!QueryPerformanceCounter(&end)) {
+        printf("Timer failed to stop.\n");
+        freeTransactions(head);
+        return 1;
+    }
 
     // Calculate execution time in seconds
     double executionTime =
@@ -99,15 +130,11 @@ int main(int argc, char *argv[]) {
     printf("Execution Time: %.9f seconds\n",
            executionTime);
 
-    // Free all allocated memory
-    current = head;
+    printf("Transaction Structure Size: %zu bytes\n",
+           sizeof(struct Transaction));
 
-    while (current != NULL) {
-        struct Transaction *temp = current;
-        current = current->next;
-        free(temp);
-    }
+    // Free all allocated memory
+    freeTransactions(head);
 
     return 0;
 }
-
